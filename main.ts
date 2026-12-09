@@ -11,7 +11,10 @@
 // the 20% protocol minimum as the asset's realised volatility rises and up to 40% when it is
 // unusually calm. An exit sells 100% and triggers when the close falls back under
 // the slow EMA or the fast EMA crosses below it, when the close falls 2.5% under the fill price (hard
-// stop), or when it falls 6% under the highest close since entry (trailing stop). A participation
+// stop), or when it falls 6% under the highest close since entry (trailing stop). After an exit
+// fired by either stop, the asset may not be re-entered for 64 steps (16 h), however strong the
+// signal: the expensive windows in testing were the ones where the bot kept re-entering the same
+// churn that had just stopped it out, paying the fee and the stop again and again. A participation
 // fallback guarantees the entry's one filled trade: if nothing has filled by step 200 of the window it
 // buys 20% of ETH on ETH's next line and sells it four steps later (retried if that candle is missing,
 // never after step 260, and superseded if the strategy itself trades first).
@@ -42,6 +45,7 @@ const SIZE_MIN = 20; // protocol minimum trade size
 const SIZE_MAX = 40; // cap on the scaled buy size
 const STOP = 0.025; // hard stop under the fill price
 const TRAIL = 0.06; // trailing stop under the highest close since entry
+const COOLDOWN = 64; // steps after a stop-out exit (hard or trailing stop) before this asset may re-enter
 const FB_START = 200; // first step the participation fallback may fire
 const FB_LAST = 260; // last step it may fire
 const FB_HOLD_STEPS = 4; // steps between the fallback buy's decision and its sell decision
@@ -58,6 +62,7 @@ interface AssetState {
   entry: number | null; // fill price (the next candle's open) of the open position
   peak: number | null; // highest close since the fill
   streak: number; // consecutive entry-signal candles
+  stopStep: number | null; // step index of this asset's last stop-out exit decision
 }
 
 const states = new Map<string, AssetState>();
@@ -71,7 +76,7 @@ let fbExitStep = 0;
 function stateFor(asset: string): AssetState {
   let s = states.get(asset);
   if (s === undefined) {
-    s = { closes: [], emaF: null, emaS: null, slowHist: [], held: false, pending: null, entry: null, peak: null, streak: 0 };
+    s = { closes: [], emaF: null, emaS: null, slowHist: [], held: false, pending: null, entry: null, peak: null, streak: 0, stopStep: null };
     states.set(asset, s);
   }
   return s;
@@ -152,7 +157,7 @@ function decide(line: string): object {
   s.streak = signal ? s.streak + 1 : 0;
 
   if (!s.held) {
-    if (s.streak >= CONFIRM && s.pending === null) {
+    if (s.streak >= CONFIRM && s.pending === null && (s.stopStep === null || stepIdx - s.stopStep >= COOLDOWN)) {
       let size = SIZE;
       if (n > VOL_LB + 1) {
         let acc = 0;
@@ -166,9 +171,11 @@ function decide(line: string): object {
     return HOLD;
   }
   let exit = ef < es || cl < es;
-  if (s.entry !== null && cl < s.entry * (1 - STOP)) exit = true;
-  if (s.peak !== null && cl < s.peak * (1 - TRAIL)) exit = true;
+  let stopHit = false;
+  if (s.entry !== null && cl < s.entry * (1 - STOP)) { exit = true; stopHit = true; }
+  if (s.peak !== null && cl < s.peak * (1 - TRAIL)) { exit = true; stopHit = true; }
   if (exit && s.pending === null) {
+    if (stopHit) s.stopStep = stepIdx;
     s.pending = { side: 'sell', t: tt };
     if (asset === 'ETH' && fbPhase === 'holding') fbPhase = 'done'; // the strategy's exit closes the fallback position too
     return { action: 'sell', pct: 100 };
