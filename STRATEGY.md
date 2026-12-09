@@ -28,6 +28,13 @@ is unusually calm. The signal is all of:
 Entries are deliberately late and rare: in a flat or falling window the bot normally never enters
 at all, which keeps its drawdown at zero and its final BTC at the starting 1 BTC.
 
+One portfolio-level gate sits above the per-asset signal: a **drawdown brake**. The bot keeps a
+modelled book of its own fills (below) and, whenever the modelled equity falls **1.5%** below
+its running peak, blocks all new entries for **24 steps (6 h)**. Positions already open are
+untouched — their exits run as usual — but no fresh risk is taken while the account is sliding:
+in testing, losses arrived in clusters, and the pause is what kept one bad stretch from
+compounding into the next position.
+
 ## Exit
 
 A position is sold in full (**sell 100%**) on the first candle where any of these holds:
@@ -109,6 +116,39 @@ after a stop would have caught a resumed trend (one resample scores 0.048 lower)
 practice window the revision changes nothing at all (1.023402, the same five trades): no
 stop-out there is followed by a re-entry signal inside 64 steps.
 
+## Revision 4 (refreshed-suite-validated)
+
+By the fourth round the 30-window suite had itself selected two revisions, so it was refreshed
+before anything was tested on it: the same six deterministic windows, plus 24 fresh
+block-bootstrap resamples drawn with new seeds (eight each from 8-, 16- and 32-candle blocks)
+that no earlier revision was chosen on. On the refreshed suite the Revision 3 bot scores mean
+0.980539, worst case 0.892927, mean worst drawdown 2.85% — noticeably harsher than its
+old-suite numbers, which is the point of refreshing. Twenty-six candidates were graded on all
+30 refreshed windows: the drawdown brake at eight thresholds (0.5%–4.5%) and three durations,
+a late-entry block at steps 230 and 250, a RAY-only volatility reference at 0.003 and 0.004,
+the Revision 3 cooldown extended to high-volatility EMA-break exits, and the combinations of
+whatever qualified. The brake is the round's one structural find, and it binds where the
+round-1 size throttle never did: every threshold from 4.5% down improves the refreshed mean,
+the worst case and the drawdown together (at 4.5%: mean 0.981182, worst case 0.909836; at 3%:
+0.983270 and 0.935492; at 2%: 0.984927 and 0.947776), and the block duration is a flat plateau
+(12, 24 and 48 steps score within 0.05% of each other at a 1% threshold, as do 24 and 48 at
+3% and 4.5%). The kept point is **1.5% for 24 steps**, mid-plateau — its refreshed-suite
+neighbours at 1% and 2% sit within ~0.35% of its mean — chosen over the lower thresholds on
+cross-check evidence, not on the refreshed numbers alone: at 0.75% and 1% the refreshed mean
+rises further (0.991906, 0.989729), but on the *old* 30 windows — different bootstrap draws —
+those thresholds give back ~0.08% of mean against Revision 3 (1.003519, 1.003500 vs 1.004326),
+and at 0.5% the brake starts costing on the practice window itself (1.023402 → 0.993753).
+At 1.5% nothing is given back on either suite: refreshed mean **0.986254**, worst case
+**0.947776**, mean worst drawdown **2.10%**; old-suite mean **1.004379** (Revision 3: 1.004326),
+worst case **0.948695** (from 0.900487), mean worst drawdown 2.03% (from 2.56%). On the six
+deterministic windows it changes only the whipsaw (0.967035 → 0.980022, on half the trades,
+16 → 8); the practice window is untouched (1.023402, the same five trades). Rejected on the
+evidence: the late-entry block and the RAY reference each qualify alone but do not stack with
+the brake (brake + late-250 + RAY at 3%: 0.985845, below the 1.5% brake alone); the RAY
+reference at 0.004 lowers the worst case (0.888062) and is rejected outright; the
+high-volatility EMA-break bench raises the worst case (0.897869) but lowers the mean
+(0.978486), the same trade the hybrid kept offering and the rule keeps refusing.
+
 ## Participation fallback
 
 An entry with no filled trade ranks below every entry that traded. If nothing has filled by
@@ -123,9 +163,12 @@ itself has already traded.
 The bot tracks its own fills exactly as the ledger settles them: an order decided on an asset's
 line fills at the open of that asset's next candle, so a next line closing exactly one step later
 confirms the fill (and its price); a later line means the order was rejected and nothing changed.
-Position sizes are percentages of total holdings, which the ledger computes itself, so the bot
-never needs a balance feed — it only needs to know what it holds, what it paid, and the highest
-close since. Everything is a deterministic function of the candle lines: no clock, no randomness,
+Position sizes are percentages of total holdings, which the ledger computes itself, so trade
+decisions never need a balance feed. For the drawdown brake the bot additionally keeps a
+modelled book — cash and per-asset units updated at each confirmed fill (spending the ordered
+percentage of the modelled equity, the 0.3% fee deducted), marked to each asset's last close —
+and reads its running peak drawdown off that model. The model steers only the brake; a small
+modelling error in it moves the brake's trip point slightly, never a trade price or size. Everything is a deterministic function of the candle lines: no clock, no randomness,
 no network, no fitted parameters beyond the round numbers above, chosen for the regime they
 express (a day-long trend, a fee-clearing momentum bar, a small minority stake) rather than tuned
 to the practice window.

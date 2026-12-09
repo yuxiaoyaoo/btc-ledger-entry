@@ -14,7 +14,13 @@
 // stop), or when it falls 6% under the highest close since entry (trailing stop). After an exit
 // fired by either stop, the asset may not be re-entered for 64 steps (16 h), however strong the
 // signal: the expensive windows in testing were the ones where the bot kept re-entering the same
-// churn that had just stopped it out, paying the fee and the stop again and again. A participation
+// churn that had just stopped it out, paying the fee and the stop again and again. A portfolio
+// drawdown brake generalises that lesson across assets: the bot keeps a modelled book of its own
+// fills (cash and units, marked to each asset's last close, fees charged as the ledger charges
+// them), and whenever the modelled equity falls 1.5% below its running peak, all new entries are
+// blocked for 24 steps — losses in testing arrived in clusters, and the enforced pause is what
+// kept a bad stretch from compounding across assets. The model book steers only the brake; trade
+// decisions and sizes are exactly what they were without it. A participation
 // fallback guarantees the entry's one filled trade: if nothing has filled by step 200 of the window it
 // buys 20% of ETH on ETH's next line and sells it four steps later (retried if that candle is missing,
 // never after step 260, and superseded if the strategy itself trades first).
@@ -46,6 +52,9 @@ const SIZE_MAX = 40; // cap on the scaled buy size
 const STOP = 0.025; // hard stop under the fill price
 const TRAIL = 0.06; // trailing stop under the highest close since entry
 const COOLDOWN = 64; // steps after a stop-out exit (hard or trailing stop) before this asset may re-enter
+const FEE = 0.003; // ledger fee per fill, for the modelled book
+const BRAKE_DD = 0.015; // modelled portfolio drawdown from peak that trips the entry brake
+const BRAKE_STEPS = 24; // steps new entries stay blocked once the brake trips
 const FB_START = 200; // first step the participation fallback may fire
 const FB_LAST = 260; // last step it may fire
 const FB_HOLD_STEPS = 4; // steps between the fallback buy's decision and its sell decision
@@ -58,7 +67,8 @@ interface AssetState {
   emaS: number | null;
   slowHist: number[];
   held: boolean;
-  pending: { side: 'buy' | 'sell'; t: number } | null;
+  units: number; // modelled asset units held (steers the drawdown brake only)
+  pending: { side: 'buy' | 'sell'; t: number; pct: number } | null;
   entry: number | null; // fill price (the next candle's open) of the open position
   peak: number | null; // highest close since the fill
   streak: number; // consecutive entry-signal candles
@@ -68,6 +78,18 @@ interface AssetState {
 const states = new Map<string, AssetState>();
 let tFirst: number | null = null;
 let filledTrades = 0;
+let cash = 1; // modelled BTC cash (the ledger settles the real fills; this only steers the brake)
+const marks = new Map<string, number>(); // last close seen per asset, for marking the model book
+let peakEq = 1; // highest modelled equity seen
+let brakeUntil = -1; // step index before which new entries are blocked by the drawdown brake
+
+function equityWith(asset: string, price: number): number {
+  let e = cash;
+  for (const [name, st] of states) {
+    if (st.units > 0) e += st.units * (name === asset ? price : (marks.get(name) ?? 0));
+  }
+  return e;
+}
 // Participation fallback state machine (ETH only): idle -> buyPending -> holding -> sellPending -> done.
 let fbPhase: 'idle' | 'buyPending' | 'holding' | 'sellPending' | 'done' = 'idle';
 let fbBuyT = 0;
@@ -76,7 +98,7 @@ let fbExitStep = 0;
 function stateFor(asset: string): AssetState {
   let s = states.get(asset);
   if (s === undefined) {
-    s = { closes: [], emaF: null, emaS: null, slowHist: [], held: false, pending: null, entry: null, peak: null, streak: 0, stopStep: null };
+    s = { closes: [], emaF: null, emaS: null, slowHist: [], held: false, units: 0, pending: null, entry: null, peak: null, streak: 0, stopStep: null };
     states.set(asset, s);
   }
   return s;
@@ -105,6 +127,9 @@ function decide(line: string): object {
     if (tt === s.pending.t + STEP_MS) {
       filledTrades += 1;
       if (s.pending.side === 'buy') {
+        const spend = (s.pending.pct / 100) * equityWith(asset, o);
+        cash -= spend;
+        s.units += (spend * (1 - FEE)) / o;
         s.held = true;
         s.entry = o;
         s.peak = cl;
@@ -113,6 +138,8 @@ function decide(line: string): object {
           fbExitStep = stepIdx + FB_HOLD_STEPS;
         }
       } else {
+        cash += s.units * o * (1 - FEE);
+        s.units = 0;
         s.held = false;
         s.entry = null;
         s.peak = null;
@@ -126,6 +153,10 @@ function decide(line: string): object {
 
   s.closes.push(cl);
   if (s.held && s.peak !== null && cl > s.peak) s.peak = cl;
+  marks.set(asset, cl);
+  const eqNow = equityWith(asset, cl);
+  if (eqNow > peakEq) peakEq = eqNow;
+  if (peakEq > 0 && 1 - eqNow / peakEq > BRAKE_DD && stepIdx + BRAKE_STEPS > brakeUntil) brakeUntil = stepIdx + BRAKE_STEPS;
   const kf = 2 / (FAST + 1);
   const ks = 2 / (SLOW + 1);
   s.emaF = s.emaF === null ? cl : s.emaF + kf * (cl - s.emaF);
@@ -136,13 +167,13 @@ function decide(line: string): object {
   // Participation fallback (ETH lines only): one small round trip, late, only if nothing ever filled.
   if (asset === 'ETH') {
     if (fbPhase === 'idle' && filledTrades === 0 && stepIdx >= FB_START && stepIdx <= FB_LAST && !s.held && s.pending === null) {
-      s.pending = { side: 'buy', t: tt };
+      s.pending = { side: 'buy', t: tt, pct: FB_SIZE };
       fbPhase = 'buyPending';
       fbBuyT = tt;
       return { action: 'buy', pct: FB_SIZE };
     }
     if (fbPhase === 'holding' && s.held && stepIdx >= fbExitStep && s.pending === null) {
-      s.pending = { side: 'sell', t: tt };
+      s.pending = { side: 'sell', t: tt, pct: 100 };
       fbPhase = 'sellPending';
       return { action: 'sell', pct: 100 };
     }
@@ -157,7 +188,7 @@ function decide(line: string): object {
   s.streak = signal ? s.streak + 1 : 0;
 
   if (!s.held) {
-    if (s.streak >= CONFIRM && s.pending === null && (s.stopStep === null || stepIdx - s.stopStep >= COOLDOWN)) {
+    if (s.streak >= CONFIRM && s.pending === null && (s.stopStep === null || stepIdx - s.stopStep >= COOLDOWN) && stepIdx >= brakeUntil) {
       let size = SIZE;
       if (n > VOL_LB + 1) {
         let acc = 0;
@@ -165,7 +196,7 @@ function decide(line: string): object {
         const vol = acc / VOL_LB;
         if (vol > 0) size = Math.min(SIZE_MAX, Math.max(SIZE_MIN, Math.round(SIZE * VOL_REF / vol)));
       }
-      s.pending = { side: 'buy', t: tt };
+      s.pending = { side: 'buy', t: tt, pct: size };
       return { action: 'buy', pct: size };
     }
     return HOLD;
@@ -176,7 +207,7 @@ function decide(line: string): object {
   if (s.peak !== null && cl < s.peak * (1 - TRAIL)) { exit = true; stopHit = true; }
   if (exit && s.pending === null) {
     if (stopHit) s.stopStep = stepIdx;
-    s.pending = { side: 'sell', t: tt };
+    s.pending = { side: 'sell', t: tt, pct: 100 };
     if (asset === 'ETH' && fbPhase === 'holding') fbPhase = 'done'; // the strategy's exit closes the fallback position too
     return { action: 'sell', pct: 100 };
   }
