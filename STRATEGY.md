@@ -9,14 +9,17 @@ times and gives back a fifth of the account.
 
 ## Signals (per asset, on its BTC-quoted 15-minute closes)
 
-- Two exponential moving averages of the closes: fast 24 candles (6 h) and slow 96 candles (24 h).
+- Two exponential moving averages of the closes: fast 24 candles (6 h) and slow 80 candles (20 h).
 - 24 h momentum: the close versus the close 96 candles earlier.
 - The slow EMA's slope versus 16 candles (4 h) earlier.
 
 ## Entry
 
-When the bot holds none of an asset, it buys **25% of total holdings** once the entry signal has
-held for **3 consecutive candles** of that asset. The signal is all of:
+When the bot holds none of an asset, it buys a **volatility-scaled share of total holdings** once
+the entry signal has held for **3 consecutive candles** of that asset: 25% when the asset's
+realised volatility (mean absolute log return over the last 32 candles) is at the 0.002-per-candle
+reference, scaled down toward the 20% protocol minimum as volatility rises and up to 40% when it
+is unusually calm. The signal is all of:
 
 - fast EMA above slow EMA, and the close above the slow EMA (an established uptrend, not a blip);
 - the slow EMA rising (the trend itself points up, not just the price);
@@ -32,7 +35,7 @@ A position is sold in full (**sell 100%**) on the first candle where any of thes
 - the close falls back under the slow EMA, or the fast EMA crosses below the slow EMA (trend over);
 - the close falls **2.5%** under the price the position filled at (hard stop, for gaps the averages
   react to slowly);
-- the close falls **5%** under the highest close since the fill (trailing stop, locking in a run).
+- the close falls **6%** under the highest close since the fill (trailing stop, locking in a run).
 
 ## Revision (grader-checked)
 
@@ -47,6 +50,32 @@ cost: on the practice window itself it scores slightly less than the first versi
 1.032452), because a smaller stake captures less of that window's one good run. The trim was
 chosen for the worst case across regimes, not for the practice score — the final window is a
 different three days, and shallower drawdowns are what the score multiplies by.
+
+## Revision 2 (suite-validated)
+
+The second revision was selected on an 18-window validation suite built from the practice
+candles — the practice window itself, the time-reversed and detrended-sideways series from
+Revision 1, a +30% uptrend and a −30% downtrend imposed on the traded assets, a detrended
+whipsaw with returns amplified ×2.2, and 12 block-bootstrap resamples (16-candle blocks of
+per-step returns) — because the final is one unseen three-day window and a practice-window
+maximum would be fitted to three days that will not recur. On that suite the Revision 1 version
+scores mean 1.001110, median 0.999387, worst case 0.813499, with a mean worst drawdown of
+3.57%. Eighteen one-at-a-time parameter variants, six structural variants, twelve combinations
+and five plateau neighbours were graded on the whole suite; a change was kept only if it raised
+the suite mean without lowering the worst case, at a point whose neighbours score within ~0.5%
+of it. The kept changes: **slow EMA 96 → 80 candles**, **trailing stop 5% → 6%**, and
+**volatility-scaled entry size** (25% at the reference volatility, clamped to [20%, 40%]). The
+revised bot scores suite mean **1.008639**, median 0.997433, worst case **0.866596**, mean worst
+drawdown **2.62%** — and the point is mid-plateau, not a spike: slow EMA 64/72/80/96 score suite
+means 1.007774/1.007225/1.008639/1.006891, trailing stop 5%/6%/7% and the volatility reference
+±12.5% all land within ~0.5% of it. The honest cost, again: on the practice window itself the
+revised bot scores slightly less than Revision 1 (1.023402 vs 1.027035); the gain is in the
+average and the tail across regimes that the final window might resemble. Rejected on the
+evidence: strongest-signal-only position taking (the best worst case of anything tested, 0.917,
+and a 1.54% mean drawdown, but a suite mean of 0.999255 — below the version it would replace);
+a no-trade EMA band (no gain at either width); a trailing-stop arming threshold (an exact
+no-op: every trailing exit already comes after a >3% peak gain); and the aggressive corners of
+the grid (30% flat size: worst case 0.780; a +1.0% momentum bar: worst case 0.796).
 
 ## Participation fallback
 
