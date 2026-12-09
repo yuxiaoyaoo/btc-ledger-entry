@@ -3,12 +3,15 @@
 // Design (see STRATEGY.md): the score is final BTC x (1 - worst drawdown), so the bot's first job is to
 // not lose: it stays in BTC unless an asset is in a confirmed, persistent uptrend, and it leaves as soon
 // as that trend breaks. Per asset it keeps two EMAs of the BTC-quoted closes (fast 24 candles = 6 h,
-// slow 96 candles = 24 h) and enters only when all of these hold for 3 consecutive candles of the asset:
+// slow 80 candles = 20 h) and enters only when all of these hold for 3 consecutive candles of the asset:
 // the fast EMA is above the slow EMA, the close is above the slow EMA, the slow EMA is rising versus
 // 16 candles ago, and the 24 h momentum (close versus the close 96 candles ago) exceeds +1.5%.
-// An entry buys 25% of total holdings. An exit sells 100% and triggers when the close falls back under
+// An entry buys a volatility-scaled share of total holdings: 25% at the reference volatility
+// (a mean absolute log return of 0.002 per candle over the last 32 candles), scaled down toward
+// the 20% protocol minimum as the asset's realised volatility rises and up to 40% when it is
+// unusually calm. An exit sells 100% and triggers when the close falls back under
 // the slow EMA or the fast EMA crosses below it, when the close falls 2.5% under the fill price (hard
-// stop), or when it falls 5% under the highest close since entry (trailing stop). A participation
+// stop), or when it falls 6% under the highest close since entry (trailing stop). A participation
 // fallback guarantees the entry's one filled trade: if nothing has filled by step 200 of the window it
 // buys 20% of ETH on ETH's next line and sells it four steps later (retried if that candle is missing,
 // never after step 260, and superseded if the strategy itself trades first).
@@ -27,14 +30,18 @@
 
 const STEP_MS = 15 * 60_000;
 const FAST = 24; // EMA span, candles (6 h)
-const SLOW = 96; // EMA span, candles (24 h)
+const SLOW = 80; // EMA span, candles (20 h)
 const MOM_LB = 96; // momentum lookback, candles (24 h)
 const MOM_MIN = 0.015; // required 24 h momentum to enter
 const CONFIRM = 3; // consecutive signal candles before entering
 const SLOPE_LB = 16; // slow-EMA slope lookback, candles (4 h)
-const SIZE = 25; // buy size, percent of total holdings
+const SIZE = 25; // base buy size, percent of total holdings (volatility-scaled at entry)
+const VOL_LB = 32; // candles in the realised-volatility window
+const VOL_REF = 0.002; // reference mean |log return| per candle for full size
+const SIZE_MIN = 20; // protocol minimum trade size
+const SIZE_MAX = 40; // cap on the scaled buy size
 const STOP = 0.025; // hard stop under the fill price
-const TRAIL = 0.05; // trailing stop under the highest close since entry
+const TRAIL = 0.06; // trailing stop under the highest close since entry
 const FB_START = 200; // first step the participation fallback may fire
 const FB_LAST = 260; // last step it may fire
 const FB_HOLD_STEPS = 4; // steps between the fallback buy's decision and its sell decision
@@ -146,8 +153,15 @@ function decide(line: string): object {
 
   if (!s.held) {
     if (s.streak >= CONFIRM && s.pending === null) {
+      let size = SIZE;
+      if (n > VOL_LB + 1) {
+        let acc = 0;
+        for (let i = n - VOL_LB; i < n; i++) acc += Math.abs(Math.log(s.closes[i] / s.closes[i - 1]));
+        const vol = acc / VOL_LB;
+        if (vol > 0) size = Math.min(SIZE_MAX, Math.max(SIZE_MIN, Math.round(SIZE * VOL_REF / vol)));
+      }
       s.pending = { side: 'buy', t: tt };
-      return { action: 'buy', pct: SIZE };
+      return { action: 'buy', pct: size };
     }
     return HOLD;
   }
