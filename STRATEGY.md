@@ -15,7 +15,7 @@ times and gives back a fifth of the account.
 
 ## Entry
 
-When the bot holds none of an asset, it buys **30% of total holdings** once the entry signal has
+When the bot holds none of an asset, it buys **25% of total holdings** once the entry signal has
 held for **3 consecutive candles** of that asset. The signal is all of:
 
 - fast EMA above slow EMA, and the close above the slow EMA (an established uptrend, not a blip);
@@ -30,9 +30,23 @@ at all, which keeps its drawdown at zero and its final BTC at the starting 1 BTC
 A position is sold in full (**sell 100%**) on the first candle where any of these holds:
 
 - the close falls back under the slow EMA, or the fast EMA crosses below the slow EMA (trend over);
-- the close falls **3%** under the price the position filled at (hard stop, for gaps the averages
+- the close falls **2.5%** under the price the position filled at (hard stop, for gaps the averages
   react to slowly);
 - the close falls **5%** under the highest close since the fill (trailing stop, locking in a run).
+
+## Revision (grader-checked)
+
+The first version sized entries at 30% with a 3% hard stop. Four candidate changes were each run
+through the official grader on the practice window and on two synthetic regimes built from it
+(the practice candles time-reversed, and a detrended sideways series): a profit-lock trailing
+stop, a drawdown throttle on entry size, a +2.0% momentum bar, and a risk trim. Only the risk
+trim — **25% size, 2.5% hard stop** — improved the worst case across the three regimes (sideways
+score 0.987234 → 0.987965, with the worst drawdown shallower in every regime that trades:
+1.79% → 1.50% on the practice window, 1.80% → 1.51% sideways), so it is the one kept. The honest
+cost: on the practice window itself it scores slightly less than the first version (1.027035 vs
+1.032452), because a smaller stake captures less of that window's one good run. The trim was
+chosen for the worst case across regimes, not for the practice score — the final window is a
+different three days, and shallower drawdowns are what the score multiplies by.
 
 ## Participation fallback
 

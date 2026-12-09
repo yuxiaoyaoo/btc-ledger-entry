@@ -6,8 +6,8 @@
 // slow 96 candles = 24 h) and enters only when all of these hold for 3 consecutive candles of the asset:
 // the fast EMA is above the slow EMA, the close is above the slow EMA, the slow EMA is rising versus
 // 16 candles ago, and the 24 h momentum (close versus the close 96 candles ago) exceeds +1.5%.
-// An entry buys 30% of total holdings. An exit sells 100% and triggers when the close falls back under
-// the slow EMA or the fast EMA crosses below it, when the close falls 3% under the fill price (hard
+// An entry buys 25% of total holdings. An exit sells 100% and triggers when the close falls back under
+// the slow EMA or the fast EMA crosses below it, when the close falls 2.5% under the fill price (hard
 // stop), or when it falls 5% under the highest close since entry (trailing stop). A participation
 // fallback guarantees the entry's one filled trade: if nothing has filled by step 200 of the window it
 // buys 20% of ETH on ETH's next line and sells it four steps later (retried if that candle is missing,
@@ -32,8 +32,8 @@ const MOM_LB = 96; // momentum lookback, candles (24 h)
 const MOM_MIN = 0.015; // required 24 h momentum to enter
 const CONFIRM = 3; // consecutive signal candles before entering
 const SLOPE_LB = 16; // slow-EMA slope lookback, candles (4 h)
-const SIZE = 30; // buy size, percent of total holdings
-const STOP = 0.03; // hard stop under the fill price
+const SIZE = 25; // buy size, percent of total holdings
+const STOP = 0.025; // hard stop under the fill price
 const TRAIL = 0.05; // trailing stop under the highest close since entry
 const FB_START = 200; // first step the participation fallback may fire
 const FB_LAST = 260; // last step it may fire
