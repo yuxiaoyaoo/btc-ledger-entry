@@ -44,8 +44,8 @@ A position is sold in full (**sell 100%**) on the first candle where any of thes
   react to slowly);
 - the close falls **6%** under the highest close since the fill (trailing stop, locking in a run).
 
-An exit fired by either stop also benches the asset: it cannot be re-entered for **64 steps
-(16 h)** after the stop-out, however strong the signal. An EMA-break exit carries no bench —
+An exit fired by either stop also benches the asset: it cannot be re-entered for **48 steps
+(12 h)** after the stop-out, however strong the signal. An EMA-break exit carries no bench —
 the trend signal itself has switched off, and if a fresh trend genuinely re-forms the bot may
 take it; a stop-out means the entry was wrong-footed by churn, and in testing the repeat
 entries into the same churn were where the drawdown accumulated.
